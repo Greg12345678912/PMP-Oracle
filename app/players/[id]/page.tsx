@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { getSession } from '@/lib/auth/server'
 import { getCurrentSeason, isLocked } from '@/lib/oracle/season'
 import { ORACLE_POSITIONS } from '@/lib/oracle/constants'
-import { getPlayerStats } from '@/lib/oracle/playerStats'
+import { getPlayerStats, getSeasonPositionRank } from '@/lib/oracle/playerStats'
 import { getPlayerPool } from '@/lib/oracle/players'
 import { getServiceClient } from '@/lib/league/db'
 import { getPreviewState, mockSeason } from '@/lib/oracle/dev-preview'
@@ -246,22 +246,7 @@ export default async function PlayerPage({
     // Compute positional rank from player_stats when not in ground_truth top 10
     let noStatsRank: { rank: number; position: string } | null = null
     if (!groundTruthRow && fallbackPlayer!.position && hasWeeklyScores) {
-      const pos = fallbackPlayer!.position as string
-      const { data: posStats } = await gtDb
-        .from('player_stats')
-        .select('player_id, ppr_points')
-        .eq('season_id', realSeasonId)
-        .eq('position', pos)
-      if (posStats && posStats.length > 0) {
-        type StatsRow = { player_id: string; ppr_points: number }
-        const totals = new Map<string, number>()
-        for (const row of posStats as StatsRow[]) {
-          totals.set(row.player_id, (totals.get(row.player_id) ?? 0) + (row.ppr_points ?? 0))
-        }
-        const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1])
-        const rankIdx = sorted.findIndex(([pid]) => pid === id)
-        if (rankIdx !== -1) noStatsRank = { rank: rankIdx + 1, position: pos }
-      }
+      noStatsRank = await getSeasonPositionRank(realSeasonId, fallbackPlayer!.position as string, id)
     }
     const noStatsDisplayRank = groundTruthRow ?? noStatsRank
 
@@ -297,21 +282,7 @@ export default async function PlayerPage({
   // matches ground_truth exactly for top-10 players.
   let playerStatRank: { rank: number; position: string } | null = null
   if (!groundTruthRow && !previewState && position && hasWeeklyScores) {
-    const { data: posStats } = await gtDb
-      .from('player_stats')
-      .select('player_id, ppr_points')
-      .eq('season_id', realSeasonId)
-      .eq('position', position)
-    if (posStats && posStats.length > 0) {
-      type StatsRow = { player_id: string; ppr_points: number }
-      const totals = new Map<string, number>()
-      for (const row of posStats as StatsRow[]) {
-        totals.set(row.player_id, (totals.get(row.player_id) ?? 0) + (row.ppr_points ?? 0))
-      }
-      const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1])
-      const rankIdx = sorted.findIndex(([pid]) => pid === id)
-      if (rankIdx !== -1) playerStatRank = { rank: rankIdx + 1, position }
-    }
+    playerStatRank = await getSeasonPositionRank(realSeasonId, position, id)
   }
 
   // In preview mode the ground_truth table has no real rows — fall back to communityAvgRank

@@ -82,3 +82,44 @@ export async function getPlayerStats(
     userRank,
   }
 }
+
+/**
+ * Season PPR rank for one player within their position, computed from
+ * player_stats. Used for players outside the ground_truth top 10.
+ *
+ * Pages through the table: PostgREST caps a single response at 1000 rows and
+ * WR/RB rows passed that mid-season, which silently truncated totals and gave
+ * wrong ranks. Ties break by player_id, the same rule ground-truth.ts uses.
+ */
+export async function getSeasonPositionRank(
+  seasonId: string,
+  position: string,
+  playerId: string,
+): Promise<{ rank: number; position: string } | null> {
+  const db = getServiceClient()
+  const PAGE_SIZE = 1000
+  const totals = new Map<string, number>()
+
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await db
+      .from('player_stats')
+      .select('player_id, ppr_points')
+      .eq('season_id', seasonId)
+      .eq('position', position)
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+    if (error || !data) return null
+    for (const row of data as Array<{ player_id: string; ppr_points: number | null }>) {
+      totals.set(row.player_id, (totals.get(row.player_id) ?? 0) + Number(row.ppr_points ?? 0))
+    }
+    if (data.length < PAGE_SIZE) break
+  }
+
+  const sorted = [...totals.entries()].sort((a, b) => {
+    const diff = b[1] - a[1]
+    if (diff !== 0) return diff
+    return a[0] < b[0] ? -1 : 1
+  })
+  const idx = sorted.findIndex(([pid]) => pid === playerId)
+  return idx === -1 ? null : { rank: idx + 1, position }
+}
